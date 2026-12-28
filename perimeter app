@@ -1,0 +1,71 @@
+const KEY='perimeter-v1';
+const defaults={goals:{cal:2800,protein:180,carbs:300,fat:85},foods:[],weights:[],sessions:[]};
+let data=loadData(), selectedDay=0, timerInterval=null, scannerStream=null;
+function loadData(){try{return {...defaults,...JSON.parse(localStorage.getItem(KEY)||'{}')}}catch{return structuredClone(defaults)}}
+function save(){localStorage.setItem(KEY,JSON.stringify(data));render()}
+function today(){return new Date().toLocaleDateString()}
+function showTab(id){document.querySelectorAll('.view').forEach(v=>v.classList.toggle('hidden',v.id!==id));document.querySelectorAll('.tab').forEach(b=>b.classList.toggle('active',b.dataset.tab===id));}
+document.querySelectorAll('.tab').forEach(b=>b.addEventListener('click',()=>showTab(b.dataset.tab)));
+const plans=[
+{day:'Push',focus:'CHEST • SHOULDERS • TRICEPS',ex:[['Barbell bench press','Push-ups','3 × 6–10','2 min'],['Incline dumbbell press','Feet-elevated push-ups','3 × 8–12','90 sec'],['Seated shoulder press','Pike push-ups','3 × 8–12','90 sec'],['Lateral raises','Band lateral raises','3 × 12–20','60 sec'],['Cable triceps pushdown','Band overhead extension','3 × 10–15','60 sec']]},
+{day:'Pull',focus:'BACK • REAR DELTS • BICEPS',ex:[['Lat pulldown / pull-ups','Assisted pull-ups / band pulldown','3 × 8–12','90 sec'],['Chest-supported row','One-arm backpack row','3 × 8–12','90 sec'],['Seated cable row','Band row','3 × 10–12','90 sec'],['Face pulls','Band pull-aparts','3 × 12–20','60 sec'],['Dumbbell curls','Backpack curls','3 × 10–15','60 sec']]},
+{day:'Legs',focus:'QUADS • HAMSTRINGS • GLUTES • CALVES',ex:[['Back squat','Goblet squat','3 × 6–10','2–3 min'],['Romanian deadlift','Dumbbell / backpack RDL','3 × 8–12','2 min'],['Leg press','Split squat','3 × 10–15','90 sec'],['Leg curl','Sliding hamstring curl','3 × 10–15','90 sec'],['Standing calf raise','Single-leg calf raise','4 × 12–20','60 sec']]},
+{day:'Upper',focus:'UPPER BODY VOLUME',ex:[['Incline bench press','Push-ups','3 × 8–12','90 sec'],['Pull-ups / pulldown','Band pulldown','3 × 8–12','90 sec'],['Dumbbell shoulder press','Pike push-ups','3 × 8–12','90 sec'],['Cable / machine row','Band row','3 × 10–12','90 sec'],['Lateral raises','Band lateral raises','2 × 15–20','60 sec'],['Triceps + biceps superset','Band extensions + curls','2 × 12–15 each','60 sec']]},
+{day:'Lower',focus:'LOWER BODY VOLUME',ex:[['Deadlift / trap-bar deadlift','Dumbbell RDL','3 × 5–8','2–3 min'],['Front squat','Goblet squat','3 × 8–12','2 min'],['Bulgarian split squat','Bodyweight split squat','3 × 8–12 / leg','90 sec'],['Hip thrust','Glute bridge','3 × 10–15','90 sec'],['Seated calf raise','Bent-knee calf raise','3 × 12–20','60 sec']]}
+];
+function dayRender(){document.getElementById('dayButtons').innerHTML=plans.map((p,i)=>`<button class="${i===selectedDay?'':'secondary'}" onclick="selectDay(${i})">Day ${i+1}</button>`).join('');let p=plans[selectedDay];document.getElementById('workoutDayTitle').textContent=`Day ${selectedDay+1} — ${p.day}`;document.getElementById('workoutFocus').textContent=p.focus;document.getElementById('exerciseList').innerHTML=p.ex.map((e,i)=>`<div class="exercise"><b>${i+1}. ${e[0]}</b><p>Home alternative: ${e[1]}</p><div class="row between"><span class="pill">${e[2]}</span><span class="small">Rest ${e[3]}</span></div></div>`).join('')}
+function selectDay(i){selectedDay=i;dayRender()}
+function startWorkout(){document.getElementById('workoutLogStatus').textContent='Session started. Focus on controlled reps and good form.'}
+function finishWorkout(){data.sessions.unshift({date:today(),day:plans[selectedDay].day});save();document.getElementById('workoutLogStatus').textContent='Workout saved to your history.'}
+function startTimer(sec){stopTimer();let end=Date.now()+sec*1000;const tick=()=>{let n=Math.max(0,Math.ceil((end-Date.now())/1000));document.getElementById('timerDisplay').textContent=String(Math.floor(n/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0');if(!n)stopTimer()};tick();timerInterval=setInterval(tick,250)}
+function stopTimer(){if(timerInterval)clearInterval(timerInterval);timerInterval=null}
+async function lookupBarcode(){let code=document.getElementById('barcode').value.trim();if(!code)return;let status=document.getElementById('scanStatus');status.textContent='Looking up product…';try{let r=await fetch('https://world.openfoodfacts.org/api/v2/product/'+encodeURIComponent(code)+'.json');let j=await r.json();if(j.status!==1)throw Error('Product not found. Enter nutrition manually.');let p=j.product,n=p.nutriments||{};document.getElementById('foodName').value=p.product_name||p.product_name_en||'Scanned product';document.getElementById('foodCalories').value=Math.round(n['energy-kcal_100g']||n['energy-kcal_value']||0);document.getElementById('foodProtein').value=Math.round(n.proteins_100g||0);document.getElementById('foodCarbs').value=Math.round(n.carbohydrates_100g||0);document.getElementById('foodFat').value=Math.round(n.fat_100g||0);status.textContent='Product found. Values are per 100 g; adjust for your serving size.'}catch(e){status.textContent=e.message}}
+async function startScanner(){if(!('BarcodeDetector'in window)){document.getElementById('scanStatus').textContent='Live barcode scanning is not supported by this browser. Enter the barcode digits instead.';return}try{scannerStream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}});let v=document.getElementById('scannerVideo');v.srcObject=scannerStream;v.classList.remove('hidden');await v.play();let detector=new BarcodeDetector({formats:['ean_13','ean_8','upc_a','upc_e','code_128']});const scan=async()=>{if(!scannerStream)return;try{let codes=await detector.detect(v);if(codes.length){document.getElementById('barcode').value=codes[0].rawValue;stopScanner();lookupBarcode();return}}catch{}requestAnimationFrame(scan)};scan()}catch(e){document.getElementById('scanStatus').textContent='Camera unavailable. Check camera permission and use HTTPS.'}}
+function stopScanner(){if(scannerStream){scannerStream.getTracks().forEach(t=>t.stop());scannerStream=null}let v=document.getElementById('scannerVideo');v.pause();v.srcObject=null;v.classList.add('hidden')}
+let photoData='';
+document.getElementById('foodPhoto').addEventListener('change',e=>{let f=e.target.files[0];if(!f)return;let reader=new FileReader();reader.onload=()=>{let img=new Image();img.onload=()=>{let c=document.createElement('canvas'),scale=Math.min(1,900/img.width);c.width=img.width*scale;c.height=img.height*scale;c.getContext('2d').drawImage(img,0,0,c.width,c.height);photoData=c.toDataURL('image/jpeg',.72);let p=document.getElementById('photoPreview');p.src=photoData;p.classList.remove('hidden')};img.src=reader.result};reader.readAsDataURL(f)});
+document.getElementById('foodForm').addEventListener('submit',e=>{e.preventDefault();data.foods.unshift({date:today(),name:foodName.value,cal:+foodCalories.value||0,protein:+foodProtein.value||0,carbs:+foodCarbs.value||0,fat:+foodFat.value||0,photo:photoData});e.target.reset();photoData='';photoPreview.classList.add('hidden');save()});
+function saveGoals(){data.goals={cal:+goalCal.value||2800,protein:+goalProtein.value||180,carbs:+goalCarbs.value||300,fat:+goalFat.value||85};save()}
+function logWeight(){let w=+weightInput.value;if(!w)return;data.weights.unshift({date:today(),weight:w});weightInput.value='';save()}
+function exportData(){let blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'}),a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='perimeter-backup.json';a.click();URL.revokeObjectURL(a.href)}
+document.getElementById('importFile').addEventListener('change',async e=>{let f=e.target.files[0];if(!f)return;try{let d=JSON.parse(await f.text());if(!d.goals||!Array.isArray(d.foods))throw Error();data={...defaults,...d};save();alert('Backup imported.')}catch{alert('That backup file could not be read.')}e.target.value=''});
+function render(){let g=data.goals,foods=data.foods.filter(f=>f.date===today()),sum=k=>foods.reduce((a,f)=>a+(+f[k]||0),0);let vals={cal:sum('cal'),protein:sum('protein'),carbs:sum('carbs'),fat:sum('fat')};dashCal.textContent=vals.cal;dashProtein.textContent=vals.protein+'g';dashCarbs.textContent=vals.carbs+'g';dashFat.textContent=vals.fat+'g';calGoalLabel.textContent='of '+g.cal+' kcal';proteinGoalLabel.textContent='of '+g.protein+'g';carbGoalLabel.textContent='of '+g.carbs+'g';fatGoalLabel.textContent='of '+g.fat+'g';calBar.style.width=Math.min(100,vals.cal/Math.max(1,g.cal)*100)+'%';foodCount.textContent=foods.length;goalCal.value=g.cal;goalProtein.value=g.protein;goalCarbs.value=g.carbs;goalFat.value=g.fat;
+foodDiary.innerHTML=foods.length?foods.map((f,i)=>`<div class="item row between"><div><b>${escapeHtml(f.name)}</b><div class="small">${f.cal} kcal · P ${f.protein}g · C ${f.carbs}g · F ${f.fat}g</div>${f.photo?`<img class="photo" src="${f.photo}" alt="Meal">`:''}</div><button class="danger" onclick="deleteFood(${data.foods.indexOf(f)})">×</button></div>`).join(''):'No food logged yet.';
+weightHistory.innerHTML=data.weights.length?data.weights.map(w=>`<div class="item row between"><span>${w.date}</span><b>${w.weight} lb</b></div>`).join(''):'No weigh-ins yet.';workoutHistory.innerHTML=data.sessions.length?data.sessions.map(s=>`<div class="item row between"><span>${s.date}</span><b>${s.day}</b></div>`).join(''):'No sessions logged yet.';workoutSummary.textContent=data.sessions.length?`Last completed: ${data.sessions[0].day} (${data.sessions[0].date}).`:'Choose a workout in the Workouts tab to get started.'}
+function deleteFood(i){if(confirm('Delete this food entry?')){data.foods.splice(i,1);save()}}
+function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+dayRender();render();
+if('serviceWorker'in navigator && location.protocol.startsWith('http'))navigator.serviceWorker.register('./sw.js').catch(()=>{});
+PERIMETER
+BUILD STRENGTH. TRACK PROGRESS.
+Overview
+Nutrition
+Workouts
+Progress
+TODAY'S FOCUS
+Build muscle consistently
+MUSCLE GAIN
+Calories
+0
+of 2,800 kcal
+Protein
+0g
+of 180g
+Carbs
+0g
+of 300g
+Fat
+0g
+of 85g
+Daily calories
+
+Today's food entries
+0
+Today's workout
+Choose a workout in the Workouts tab to get started.
+Open workout coach
+Quick actions
+＋ Log food
+＋ Log weight
+＋ Add food
+const CACHE='perimeter-cache-v1';const ASSETS=['./','./index.html','./app.js','./manifest.webmanifest','./icon-192.png','./icon-512.png'];self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(ASSETS))));self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k!==CACHE).map(k=>caches.delete(k))))));self.addEventListener('fetch',e=>{if(e.request.method!=='GET')return;e.respondWith(caches.match(e.request).then(c=>c||fetch(e.request).then(r=>{let copy=r.clone();caches.open(CACHE).then(cache=>cache.put(e.request,copy));return r}).catch(()=>caches.match('./index.html'))))});
